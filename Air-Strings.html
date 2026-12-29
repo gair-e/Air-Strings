@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Air strings</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Syne:wght@500;800&display=swap');
+body{margin:0;overflow:hidden;background:#101a33;color:#f3f0ff;font:500 15px Syne,system-ui,sans-serif}
+canvas{display:block}
+#intro{position:fixed;inset:0;display:grid;place-content:center;justify-items:start;padding:24px;background:#101a33}
+h1{font-size:clamp(48px,11vw,128px);margin:0;line-height:1}
+p{max-width:34em;line-height:1.6}
+button{font:800 16px Syne,system-ui,sans-serif;border:0;border-radius:99px;padding:12px 22px;background:#ffd166;color:#101a33;cursor:pointer}
+#bar{position:fixed;left:16px;bottom:16px;display:flex;gap:10px;align-items:center}
+</style>
+<canvas id="c"></canvas>
+<div id="bar"><button id="undo">Undo string</button><button id="clear">Clear all</button><span id="stat"></span></div>
+<div id="intro"><h1>Air strings</h1>
+<p>Pinch with both hands to pull out a string. Let go and it stays. Brush it with a fingertip to play. Longer strings sound lower.</p>
+<button id="go">Start camera</button><p id="msg"></p></div>
+<script type="module">
+const $=id=>document.getElementById(id), cv=$('c'), g=cv.getContext('2d'), video=document.createElement('video');
+video.muted=true; video.playsInline=true;
+const TIPS=[4,8,12,16,20], SCALE=[0,2,3,7,8], NAMES=['C','D','E♭','G','A♭'];
+// 24 notes starting at C2
+const NOTES=Array.from({length:24},(_,i)=>({f:65.406*2**((SCALE[i%5]+12*(i/5|0))/12),name:NAMES[i%5]+(2+(i/5|0))}));
+let W,H,ac,out,lm,strings=[],draft=null,hands=[],lastT=-1,ms=0;
+const resize=()=>{W=cv.width=innerWidth;H=cv.height=innerHeight}; onresize=resize; resize();
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+
+function noteFor(len){
+  const lo=60, hi=Math.max(W*.85,300);
+  const t=Math.min(1,Math.max(0,Math.log(len/lo)/Math.log(hi/lo)));
+  return Math.round((1-t)*23);
+}
+const hue=n=>(n*11+170)%360;
+
+// Karplus-Strong: a burst of noise circulating through an averaging delay line
+function pluck(n,speed){
+  const f=NOTES[n].f, sr=ac.sampleRate, N=Math.round(sr/f-.5), len=sr*3;
+  const power=Math.min(1,speed/2.5), bright=.12+.85*power;
+  const buf=ac.createBuffer(1,len,sr), d=buf.getChannelData(0);
+  let prev=0, mean=0;
+  for(let i=0;i<N;i++){ prev+=bright*(Math.random()*2-1-prev); d[i]=prev; mean+=prev/N; }
+  for(let i=0;i<N;i++) d[i]-=mean;
+  const decay=Math.pow(.001,1/(f*2.8));
+  for(let i=N;i<len;i++) d[i]=decay*.5*(d[i-N]+d[i-N-1<0?0:i-N-1]);
+  for(let i=0;i<2000;i++) d[len-1-i]*=i/2000;
+  const src=ac.createBufferSource(), gain=ac.createGain();
+  src.buffer=buf; src.playbackRate.value=f*(N+.5)/sr; // fine tuning
+  gain.gain.value=.15+.75*power;
+  src.connect(gain).connect(out); src.start();
+}
+
+// did the fingertip path p→q cross string a→b?
+function crosses(p,q,a,b){
+  const side=(u,v,w)=>(v.x-u.x)*(w.y-u.y)-(v.y-u.y)*(w.x-u.x);
+  return side(a,b,p)*side(a,b,q)<0 && side(p,q,a)*side(p,q,b)<0;
+}
+
+function update(found,now){
+  const vw=video.videoWidth, vh=video.videoHeight, k=Math.max(W/vw,H/vh);
+  const next=found.map(h=>h.map(p=>({x:W/2-(p.x-.5)*vw*k, y:H/2+(p.y-.5)*vh*k})));
+  const free=[...hands];
+  hands=next.map(pts=>{
+    let old=null;
+    for(const o of free) if(dist(o.pts[0],pts[0])<W*.25 && (!old||dist(o.pts[0],pts[0])<dist(old.pts[0],pts[0]))) old=o;
+    if(old) free.splice(free.indexOf(old),1);
+    const ratio=dist(pts[4],pts[8])/(dist(pts[0],pts[9])||1);
+    const pinch=old?.pinch ? ratio<.5 : ratio<.28; // hysteresis stops flicker
+    return {pts,old,pinch,at:{x:(pts[4].x+pts[8].x)/2,y:(pts[4].y+pts[8].y)/2},t:now};
+  });
+
+  const p=hands.filter(h=>h.pinch);
+  if(p.length===2) draft={a:p[0].at,b:p[1].at};
+  else if(draft){
+    const len=dist(draft.a,draft.b);
+    if(len>50){ strings.push({...draft,n:noteFor(len),born:now,hit:-1e9,amp:0,last:{}}); if(strings.length>40) strings.shift(); }
+    draft=null;
+  }
+
+  hands.forEach((h,hi)=>{
+    if(h.pinch||!h.old) return;
+    const dt=(now-h.old.t)/1000;
+    for(const i of TIPS){
+      const a=h.old.pts[i], b=h.pts[i], speed=dist(a,b)/W/dt;
+      if(speed<.08) continue;
+      for(const s of strings){
+        const key=hi+'-'+i;
+        if(now-s.born<400||now-(s.last[key]??-1e9)<140||!crosses(a,b,s.a,s.b)) continue;
+        s.last[key]=s.hit=now; s.amp=Math.min(1,speed/2); pluck(s.n,speed);
+      }
+    }
+  });
+}
+
+function drawString(s,now){
+  const len=dist(s.a,s.b)||1, nx=-(s.b.y-s.a.y)/len, ny=(s.b.x-s.a.x)/len;
+  const age=(now-(s.hit??-1e9))/1000, wob=(s.amp||0)*18*Math.exp(-age*3)*Math.sin(age*70);
+  g.strokeStyle=g.shadowColor=`hsl(${hue(s.n)} 95% 68%)`;
+  g.lineWidth=2+(23-s.n)/8; g.shadowBlur=14;
+  g.beginPath(); g.moveTo(s.a.x,s.a.y);
+  g.quadraticCurveTo((s.a.x+s.b.x)/2+nx*wob*2,(s.a.y+s.b.y)/2+ny*wob*2,s.b.x,s.b.y); g.stroke();
+  g.shadowBlur=0; g.fillStyle='#f3f0ff';
+  g.fillText(NOTES[s.n].name,(s.a.x+s.b.x)/2+nx*20,(s.a.y+s.b.y)/2+ny*20);
+}
+
+function frame(now){
+  if(video.currentTime!==lastT){
+    lastT=video.currentTime;
+    const t0=performance.now();
+    const r=lm.detectForVideo(video,now);
+    ms=ms*.9+(performance.now()-t0)*.1;
+    update(r.landmarks,now);
+  }
+  const vw=video.videoWidth, vh=video.videoHeight, k=Math.max(W/vw,H/vh);
+  g.save(); g.translate(W,0); g.scale(-1,1);
+  g.drawImage(video,(W-vw*k)/2,(H-vh*k)/2,vw*k,vh*k); g.restore();
+  g.fillStyle='rgba(16,26,51,.6)'; g.fillRect(0,0,W,H);
+  g.font='800 16px Syne,sans-serif'; g.textAlign='center'; g.lineCap='round';
+  strings.forEach(s=>drawString(s,now));
+  if(draft) drawString({...draft,n:noteFor(dist(draft.a,draft.b))},now);
+  // all 21 landmarks, joined finger by finger plus the palm
+  const BONES=[[0,1,2,3,4],[0,5,6,7,8],[9,10,11,12],[13,14,15,16],[0,17,18,19,20],[5,9,13,17]];
+  g.strokeStyle='rgba(243,240,255,.55)'; g.lineWidth=2;
+  for(const h of hands){
+    for(const chain of BONES){ g.beginPath(); for(const i of chain) g.lineTo(h.pts[i].x,h.pts[i].y); g.stroke(); }
+    h.pts.forEach((p,i)=>{
+      const tip=TIPS.includes(i);
+      g.fillStyle=tip?'#ffd166':'#f3f0ff';
+      g.beginPath(); g.arc(p.x,p.y,h.pinch&&(i===4||i===8)?9:tip?6:4,0,7); g.fill();
+    });
+  }
+  $('stat').textContent=`tracking ${ms.toFixed(0)} ms`;
+  requestAnimationFrame(frame);
+}
+
+$('go').onclick=async()=>{
+  const say=t=>$('msg').textContent=t;
+  $('go').disabled=true; say('Loading hand tracking…');
+  try{
+    ac=new AudioContext(); out=ac.createDynamicsCompressor(); out.connect(ac.destination);
+    const url='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+    const {FilesetResolver,HandLandmarker}=await import(url+'/vision_bundle.mjs');
+    lm=await HandLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(url+'/wasm'),{
+      baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:'GPU'},
+      runningMode:'VIDEO',numHands:2});
+    video.srcObject=await navigator.mediaDevices.getUserMedia({video:{width:1280,height:720}});
+    await video.play();
+    $('intro').style.display='none'; requestAnimationFrame(frame);
+  }catch(e){ say(`Couldn’t start: ${e.message}. Check camera permission and your connection, then try again.`); $('go').disabled=false; }
+};
+$('undo').onclick=()=>strings.pop();
+$('clear').onclick=()=>strings=[];
+</script>
+</html>
