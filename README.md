@@ -1,12 +1,18 @@
-# Air strings
-A browser instrument you play with your hands.
+# Air Strings 🎶
+A fun bedroom project: an instrument you play in thin air with your webcam.
 
-## Play
-Open the live demo, allow the camera, pinch with both hands to make a string, then brush it with a fingertip.
+**Try it:** https://gair-e.github.io/Air-Strings/
 
-## How it works
+## How to play
+1. Click **Start camera** and allow access.
+2. Pinch with both hands, pull apart and let go to make a string.
+3. Flick it with a fingertip. Faster is louder and brighter.
+4. Longer strings play lower notes.
+
+## Under the hood
 - MediaPipe Hand Landmarker (21 points per hand)
 - Karplus-Strong string synthesis with the Web Audio API
+- 36 notes, C3 to B5
 - Canvas 2D
 
 ## Credit
