@@ -1,7 +1,7 @@
 # Air Strings 🎶
 A fun bedroom project: an instrument you play in thin air with your webcam.
 
-**Try it:** https://gair-e.github.io/Air-Strings/
+**Try it:** [https://gair-e.github.io/Air-Strings/](https://github.com/gair-e/Air-Strings/blob/main/index.html)
 
 ## How to play
 1. Click **Start camera** and allow access.
